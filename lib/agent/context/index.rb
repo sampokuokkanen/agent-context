@@ -7,6 +7,7 @@
 require_relative "version"
 require "fileutils"
 require "yaml"
+require "console"
 
 # @namespace
 module Agent

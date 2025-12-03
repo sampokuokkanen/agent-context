@@ -8,6 +8,7 @@ require "rubygems"
 require "fileutils"
 require "pathname"
 require "yaml"
+require "console"
 
 module Agent
 	module Context
@@ -37,7 +38,26 @@ module Agent
 			end
 			
 			attr_reader :context_path
-			
+
+			MANIFEST_FILE = "manifest.yaml"
+
+			# Load the manifest file that tracks installed gem versions
+			def load_manifest
+				manifest_path = File.join(@context_path, MANIFEST_FILE)
+				if File.exist?(manifest_path)
+					YAML.load_file(manifest_path) || {}
+				else
+					{}
+				end
+			end
+
+			# Save the manifest file
+			def save_manifest(manifest)
+				FileUtils.mkdir_p(@context_path)
+				manifest_path = File.join(@context_path, MANIFEST_FILE)
+				File.write(manifest_path, manifest.to_yaml)
+			end
+
 			# Find all gems that have a context directory
 			def find_gems_with_context(skip_local: true)
 				gems_with_context = []
@@ -108,37 +128,71 @@ module Agent
 			end
 			
 			# Install context from a specific gem.
-			def install_gem_context(gem_name)
+			# @parameter gem_name [String] The name of the gem to install context from
+			# @parameter manifest [Hash] Optional manifest hash (used internally for batch installs)
+			# @parameter save [Boolean] Whether to save the manifest after install (default: true for single installs)
+			# @returns [Symbol, false] :updated if version changed, :installed if new, :unchanged if same version, false if not found
+			def install_gem_context(gem_name, manifest: nil, save: nil)
 				gem = find_gem_with_context(gem_name)
 				return false unless gem
-				
+
 				target_path = File.join(@context_path, gem_name)
-				
-				# Remove old package directory if it exists to ensure clean install
-				FileUtils.rm_rf(target_path) if Dir.exist?(target_path)
-				
-				FileUtils.mkdir_p(target_path)
-				
-				# Copy all files from the gem's context directory:
-				FileUtils.cp_r(File.join(gem[:path], "."), target_path)
-				
-				# Generate index.yaml if it doesn't exist, passing the full gem hash
-				ensure_gem_index(gem, target_path)
-				
-				true
+				own_manifest = manifest.nil?
+				manifest ||= load_manifest
+				save = own_manifest if save.nil?
+				previous_version = manifest[gem_name]
+
+				# Determine the status based on manifest
+				status = if previous_version.nil?
+					:installed
+				elsif previous_version != gem[:version]
+					:updated
+				else
+					:unchanged
+				end
+
+				# Only reinstall if new or version changed
+				if status != :unchanged
+					# Remove old package directory if it exists to ensure clean install
+					FileUtils.rm_rf(target_path) if Dir.exist?(target_path)
+
+					FileUtils.mkdir_p(target_path)
+
+					# Copy all files from the gem's context directory:
+					FileUtils.cp_r(File.join(gem[:path], "."), target_path)
+
+					# Generate index.yaml if it doesn't exist, passing the full gem hash
+					ensure_gem_index(gem, target_path)
+
+					# Update and save manifest if this is a single-gem install
+					if save
+						manifest[gem_name] = gem[:version]
+						save_manifest(manifest)
+					end
+				end
+
+				status
 			end
 			
 			# Install context from all gems.
+			# @returns [Array<Hash>] Array of hashes with :name and :status (:installed, :updated, or :unchanged)
 			def install_all_context(skip_local: true)
 				gems = find_gems_with_context(skip_local: skip_local)
+				manifest = load_manifest
 				installed = []
-				
+
 				gems.each do |gem|
-					if install_gem_context(gem[:name])
-						installed << gem[:name]
+					status = install_gem_context(gem[:name], manifest: manifest, save: false)
+					if status
+						installed << { name: gem[:name], status: status }
+						# Update manifest with current version
+						manifest[gem[:name]] = gem[:version]
 					end
 				end
-				
+
+				# Save updated manifest
+				save_manifest(manifest)
+
 				installed
 			end
 			

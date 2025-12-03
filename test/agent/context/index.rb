@@ -89,23 +89,56 @@ describe Agent::Context::Index do
 			# Create an existing file without # Agent heading
 			existing_content = <<~MARKDOWN
 				# Project Documentation
-				
+
 				This is a project without an Agent heading.
-				
+
 				## Build & Commands
-				
+
 				Run `bake test` to run tests.
 			MARKDOWN
-			
+
 			File.write(agent_md_path, existing_content)
-			
+
 			index = Agent::Context::Index.new(context_path)
 			index.update_agents_md(agent_md_path)
-			
+
 			content = File.read(agent_md_path)
 			expect(content).to be(:include?, "# Agent")
 			expect(content).to be(:include?, "## Context")
 			expect(content).to be(:include?, "# Project Documentation")
+		end
+
+		it "stops searching for ## Context when hitting another top-level heading" do
+			# Create an AGENT.md with # Agent followed by # AnotherTopLevel before ## Context
+			existing_content = <<~MARKDOWN
+				# Agent
+
+				Some intro content.
+
+				# Another Top Level Heading
+
+				This is another section.
+
+				## Context
+
+				This context should NOT be found since it's under a different top-level heading.
+			MARKDOWN
+
+			File.write(agent_md_path, existing_content)
+
+			index = Agent::Context::Index.new(context_path)
+			index.update_agents_md(agent_md_path)
+
+			content = File.read(agent_md_path)
+			# The Context section should be added under # Agent, before # Another Top Level Heading
+			lines = content.lines
+			agent_index = lines.index { |l| l.strip == "# Agent" }
+			context_index = lines.index { |l| l.strip == "## Context" }
+			another_index = lines.index { |l| l.strip == "# Another Top Level Heading" }
+
+			# Context should appear between Agent and Another Top Level Heading
+			expect(agent_index).to be < context_index
+			expect(context_index).to be < another_index
 		end
 		
 		it "generates context section with gem content" do

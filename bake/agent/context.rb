@@ -56,12 +56,33 @@ def show(gem:, file:)
 	end
 end
 
+# Check if terminal supports colors (based on Bundler/Thor implementation)
+def colors_supported?
+	$stdout.tty? && ENV["TERM"] != "dumb"
+end
+
+def colors_disabled?
+	!ENV["NO_COLOR"].nil? && !ENV["NO_COLOR"].empty?
+end
+
+def green(text)
+	colors_supported? && !colors_disabled? ? "\e[32m#{text}\e[0m" : text
+end
+
 # Install context files from gems into the current project.
 # @parameter gem [String] Optional specific gem name to install context from.
 def install(gem: nil)
 	if gem
-		if @installer.install_gem_context(gem)
-			puts "Installed context from gem '#{gem}'"
+		status = @installer.install_gem_context(gem)
+		if status
+			case status
+			when :installed
+				puts green("Installed context from gem '#{gem}'")
+			when :updated
+				puts green("Updated context from gem '#{gem}'")
+			when :unchanged
+				puts "Using context from gem '#{gem}'"
+			end
 		else
 			puts "No context found for gem '#{gem}'"
 		end
@@ -69,12 +90,21 @@ def install(gem: nil)
 		installed = @installer.install_all_context
 		if installed.any?
 			puts "Installed context from #{installed.length} gems:"
-			installed.each {|gem_name| puts "  #{gem_name}"}
+			installed.each do |gem_info|
+				case gem_info[:status]
+				when :installed
+					puts green("  #{gem_info[:name]}")
+				when :updated
+					puts "  #{gem_info[:name]} #{green("(updated)")}"
+				when :unchanged
+					puts "  #{gem_info[:name]}"
+				end
+			end
 		else
 			puts "No gems with context found"
 		end
 	end
-	
+
 	# Update agents.md after installing context
 	index = Agent::Context::Index.new(@installer.context_path)
 	index.update_agents_md
